@@ -71,3 +71,5 @@ strict = true
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/render_diagram.py" = ["E501"]  # long lines of SVG markup
+"src/ironmark/report/figures.py" = ["E501"]  # SVG markup
+"src/ironmark/report/render.py" = ["E501"]  # HTML markup
