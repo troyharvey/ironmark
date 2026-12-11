@@ -28,6 +28,7 @@ ironmark is a small, dependency-light Python CLI and library that talks to your 
 
 | Command | What it does |
 |---|---|
+| `ironmark report` | Reads everything below and opens **one page in your browser**: a plain-English verdict at the top, then each system's status, the codes, the self-tests, every sensor and the module record, in more detail as you scroll. Saves the reading as JSON beside it. |
 | `ironmark scan` | Stored, pending and permanent trouble codes with plain-English meanings, the full **freeze frame** (engine conditions when the code was set), the readiness monitors, and the battery voltage. |
 | `ironmark monitors` | The engine computer's own **self-test results** (mode 06): each monitor's measured value next to its pass/fail limit, and how much of the limit is used. Shows how close a part is to failing before a code ever sets. |
 | `ironmark live` | Reads **every supported sensor from every ECU**: 99 standard parameters (138 values), decoded, including multi-value ones like wideband lambda and current. `--pid rpm --pid 05` picks a few. |
@@ -97,6 +98,26 @@ Engine speed    1512 rpm
 Coolant temp    93 °C
 ...
 ```
+
+### The report
+
+```bash
+ironmark report
+```
+
+ironmark reads the car for about a minute (it samples the sensors for 30 seconds so each gets a sparkline), writes `ironmark-<date>-<time>.html` and `.json` to the current folder, and opens the page. It's a single file with no outside requests: it works offline, prints cleanly, and follows your system's dark mode.
+
+The page starts with the answer (is anything wrong, and what to do about it) and gets more detailed as you scroll: systems, trouble codes with the freeze frame beside the current readings, every self-test on one scale of how close it is to failing, every sensor against its usual range, and the modules' software and in-use ratios. Raw requests and replies are at the bottom.
+
+```bash
+ironmark report --log drive.csv                       # add the drive analysis from `ironmark log`
+ironmark report --from ironmark-20261211-093000.json  # re-render a saved reading, no car needed
+ironmark report --name "Family wagon" --show-vin      # the VIN is masked unless you ask
+```
+
+The design is in [docs/design/report-ui.md](docs/design/report-ui.md).
+
+### Diagnosing the converter
 
 Then go for a drive: about 15 minutes to warm up, then 10 or more minutes of steady cruising at 50–90 km/h. Leave the laptop running with the lid open; `caffeinate` keeps a Mac awake.
 
@@ -227,6 +248,7 @@ The code is organized in layers:
 - `pids.py` holds the full mode 01 parameter table; `monitor_tests.py` and `vehicle_info.py` decode modes 06 and 09.
 - `explain.py` turns any reply into readable text; `shell.py` is the interactive console.
 - `logger.py` and `analyze.py` implement the drive workflow.
+- `report/` builds the visual report: `collect.py` reads the car into a snapshot, `assess.py` holds every rule that turns it into words, and `render.py` and `figures.py` draw the page.
 - `cli.py` presents it all.
 
 Tests drive the real code through a fake transport that replays genuine replies from a Volvo, so you can work on ironmark without a car in the driveway.

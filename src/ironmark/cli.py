@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
+import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -203,8 +205,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     console.print(_readings(snapshot))
     if codes:
         console.print(
-            "\nNext: [bold]ironmark monitors[/bold] shows how close each self-test is to "
-            "failing; [bold]ironmark log[/bold] records a drive."
+            "\nNext: [bold]ironmark report[/bold] shows it all as a page; "
+            "[bold]ironmark log[/bold] records a drive."
         )
     return 0
 
@@ -345,6 +347,49 @@ def cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    from ironmark.report import SCHEMA, collect, render_report
+
+    if args.source:
+        snapshot = json.loads(args.source.read_text(encoding="utf-8"))
+        if not str(snapshot.get("schema", "")).startswith(SCHEMA.split("/")[0]):
+            err_console.print(f"[red]{args.source} is not an ironmark snapshot.[/]")
+            return 2
+        stem = args.source.stem
+        snapshot_name = args.source.name
+    else:
+        with _connect(args) as obd:
+            snapshot = collect(
+                obd,
+                sample_seconds=args.sample,
+                progress=lambda msg: console.print(f"[dim]{msg}…[/dim]"),
+            )
+        stem = time.strftime("ironmark-%Y%m%d-%H%M%S")
+        args.out.mkdir(parents=True, exist_ok=True)
+        json_path = args.out / f"{stem}.json"
+        json_path.write_text(json.dumps(snapshot, indent=1, ensure_ascii=False), encoding="utf-8")
+        snapshot_name = json_path.name
+        console.print(f"Saved the reading to [bold]{json_path}[/bold]")
+    if args.name:
+        snapshot.setdefault("vehicle", {})["name"] = args.name
+
+    drive = load_csv(args.log) if args.log else None
+    page = render_report(
+        snapshot,
+        drive=drive,
+        drive_name=args.log.name if args.log else "",
+        show_vin=args.show_vin,
+        snapshot_name=snapshot_name,
+    )
+    args.out.mkdir(parents=True, exist_ok=True)
+    html_path = args.out / f"{stem}.html"
+    html_path.write_text(page, encoding="utf-8")
+    console.print(f"Wrote the report to [bold]{html_path}[/bold]")
+    if not args.no_open:
+        webbrowser.open(html_path.resolve().as_uri())
+    return 0
+
+
 def cmd_shell(args: argparse.Namespace) -> int:
     with _connect(args) as obd:
         _start(obd, console)
@@ -469,6 +514,31 @@ def build_parser() -> argparse.ArgumentParser:
         "info", "VIN, ECU names, software IDs and in-use ratios (mode 09)", cmd_info, json_out=True
     )
     info.add_argument("--hide-vin", action="store_true", help="don't print the VIN")
+
+    report = command("report", "read the car and open a visual report in the browser", cmd_report)
+    report.add_argument("--log", type=Path, metavar="CSV", help="include a drive log's analysis")
+    report.add_argument(
+        "--from",
+        dest="source",
+        type=Path,
+        metavar="JSON",
+        help="re-render a saved snapshot instead of reading the car",
+    )
+    report.add_argument(
+        "--sample",
+        type=float,
+        default=30,
+        metavar="SECONDS",
+        help="how long to sample sensors for sparklines (default 30)",
+    )
+    report.add_argument(
+        "--show-vin", action="store_true", help="show the full VIN (masked by default)"
+    )
+    report.add_argument("--name", help='a name for the car, e.g. "Family wagon"')
+    report.add_argument(
+        "--out", type=Path, default=Path(), help="folder for the report (default: here)"
+    )
+    report.add_argument("--no-open", action="store_true", help="don't open the report in a browser")
 
     command("shell", "interactive console for raw AT, OBD-II and UDS requests", cmd_shell)
 

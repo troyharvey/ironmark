@@ -241,7 +241,25 @@ class TestResult:
             "unit": self.unit,
             "passed": self.passed,
             "limit_used": None if self.limit_used is None else round(self.limit_used, 4),
+            "uasid": self.uasid,
+            "raw_min": self.raw_min,
+            "raw_max": self.raw_max,
         }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> TestResult:
+        """Rebuild a result from :meth:`as_dict` output (for example, a saved snapshot)."""
+        return cls(
+            int(d["mid"], 16),
+            int(d["tid"], 16),
+            int(d.get("uasid", 0)),
+            float(d["value"]),
+            float(d["min"]),
+            float(d["max"]),
+            str(d.get("unit", "")),
+            int(d.get("raw_min", 0)),
+            int(d.get("raw_max", 0xFFFF)),
+        )
 
 
 def _scaled(raw: int, uasid: int) -> tuple[float, str]:
