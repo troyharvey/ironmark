@@ -24,15 +24,22 @@
 
 A check-engine light tells you almost nothing. The code behind it tells you a little more. **What the car's own sensors were doing when it decided something was wrong** tells you what to fix.
 
-ironmark is a small, dependency-light Python CLI that talks to your Volvo through a ~$30 USB OBD-II adapter. It does three things:
+ironmark is a small, dependency-light Python CLI and library that talks to your Volvo through a ~$30 USB OBD-II adapter. It speaks the whole standard OBD-II protocol (SAE J1979), and adds a workflow for the most common check-engine mystery: the catalytic converter.
 
 | Command | What it does |
 |---|---|
-| `ironmark scan` | Reads stored, pending and permanent trouble codes with plain-English meanings, the **freeze frame** (engine conditions when the code was set), the readiness monitors, and the battery voltage. |
-| `ironmark log` | Logs every exhaust-related sensor to CSV while you drive: speed, rpm, fuel trims, front and rear O₂ on both banks, catalyst temperature, charging voltage. Every row is flushed as it's read, so nothing is lost if the cable comes out. |
+| `ironmark scan` | Stored, pending and permanent trouble codes with plain-English meanings, the full **freeze frame** (engine conditions when the code was set), the readiness monitors, and the battery voltage. |
+| `ironmark monitors` | The engine computer's own **self-test results** (mode 06): each monitor's measured value next to its pass/fail limit, and how much of the limit is used. Shows how close a part is to failing before a code ever sets. |
+| `ironmark live` | Reads **every supported sensor from every ECU**: 99 standard parameters (138 values), decoded, including multi-value ones like wideband lambda and current. `--pid rpm --pid 05` picks a few. |
+| `ironmark info` | Vehicle information (mode 09): VIN, ECU names, software calibration IDs and checksums, and **in-use ratios** (how often each emissions test has actually run). |
+| `ironmark shell` | An interactive console: type any AT, OBD-II or UDS request in hex and see each ECU's reply, decoded, including negative responses. |
+| `ironmark log` | Logs every exhaust-related sensor to CSV while you drive. Every row is flushed as it's read, so nothing is lost if the cable comes out. |
 | `ironmark analyze` | Grades each catalytic converter the way the engine computer does: by checking whether the rear O₂ sensor stays steady during warm, steady cruising. |
+| `ironmark pids` | Lists every parameter ironmark decodes, with its key and unit. No adapter needed. |
 
-It is **read-only** unless you run `ironmark clear`, which asks before it erases anything.
+`scan`, `monitors`, `live`, `info` and `pids` take `--json` for scripting.
+
+It is **read-only by default**. `ironmark clear` and any write typed into the shell (clearing codes, actuator tests, UDS writes, resets, non-default sessions) ask first and are refused while the car reports any speed.
 
 ## The hardware
 
@@ -114,7 +121,56 @@ ironmark analyze drive-20261210-185821.csv
 └───────────┴─────────┴──────────────┴──────────────┴──────────┴─────────┘
 ```
 
-Other commands: `ironmark ports` lists candidate serial ports, `--port` picks one, `--trace` prints raw adapter traffic, and `scan --hide-vin` keeps your VIN out of screenshots.
+To see how close each emissions test is to failing:
+
+```bash
+ironmark monitors
+```
+
+```text
+Self-test results: Engine (ECM)
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━━┓
+┃ Monitor                    ┃ Test                     ┃ Value      ┃ Limit        ┃ Used ┃ Result ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━━┩
+│ O2 sensor, bank 1 sensor 1 │ Rich-to-lean switch time │ 80 ms      │ ≤ 200 ms     │ 40%  │ pass   │
+│ Catalyst, bank 1           │ Manufacturer test 0x80   │ 400 counts │ ≥ 300 counts │ 75%  │ pass   │
+└────────────────────────────┴──────────────────────────┴────────────┴──────────────┴──────┴────────┘
+```
+
+(Illustrative output from the test suite's simulated car. Tests numbered 0x80 and up are defined by the car maker, so their units can be raw counts.)
+
+To poke at the car directly:
+
+```text
+$ ironmark shell
+ironmark> 01 0C
+Engine (ECM) 18DAF110  41 0C 0A 28
+  Engine speed: 650 rpm
+ironmark> 22 F1 90
+Engine (ECM) 18DAF110  7F 22 31
+  refused UDS read data by identifier: request out of range
+ironmark> read coolant_c fuel_system
+Coolant temp: 83 °C
+Fuel system status: bank 1: closed loop
+```
+
+Other options: `ironmark ports` lists candidate serial ports, `--port` picks one, `--trace` prints raw adapter traffic, and `--hide-vin` (on `scan` and `info`) keeps your VIN out of screenshots.
+
+## Use it as a library
+
+```python
+from ironmark import STORED, connect
+
+with connect() as car:  # finds the adapter and the car's protocol
+    print(car.read("coolant_c").value)  # 83.0
+    print(car.dtcs(STORED))  # {'18DAF110': ['P0420']}
+    for result in car.test_results()["18DAF110"]:
+        print(result.monitor, result.value, result.limit_used)
+    print(car.vehicle_info())  # VIN, calibration IDs, in-use ratios
+    print(car.query("22F190"))  # any raw request: {header: payload bytes}
+```
+
+`Obd` works over anything with a `command(text) -> list[str]` method, so you can drive it with your own transport, or a fake one in tests.
 
 ## How the converter test works
 
@@ -148,7 +204,7 @@ ironmark speaks standard OBD-II over CAN (ISO 15765-4) with **both 11-bit and 29
 
 - **Five-cylinder engines** usually have one converter, so `analyze` reports bank 1 only. **Inline sixes and V8s** have two.
 - Older Volvos that use K-line protocols (ISO 9141, KWP2000) aren't supported yet.
-- ironmark reads **emissions data from the engine computer**, which is everything behind a check-engine light. Volvo's own module diagnostics (ABS, SRS, central electronics, climate) use proprietary protocols on the low-speed bus and still need Volvo's VIDA software.
+- ironmark covers **standard OBD-II**, which is everything behind a check-engine light. `ironmark shell` can send raw UDS requests to any module that answers on the main CAN bus, but decoding Volvo's own module diagnostics (ABS, SRS, central electronics, climate) is still to come. On older platforms these use proprietary protocols on the low-speed bus.
 
 Nothing in ironmark is Volvo-only. Any CAN-era OBD-II car should work. Volvos are simply what it's tested on.
 
@@ -167,8 +223,9 @@ The code is organized in layers:
 
 - `protocol.py` reassembles ISO-TP frames and decodes trouble codes.
 - `elm.py` handles the adapter's serial I/O.
-- `obd.py` implements the J1979 services.
-- `pids.py` holds the sensor table.
+- `obd.py` implements the J1979 services (modes 01–04, 06, 07, 09, 0A) and `connect()`.
+- `pids.py` holds the full mode 01 parameter table; `monitor_tests.py` and `vehicle_info.py` decode modes 06 and 09.
+- `explain.py` turns any reply into readable text; `shell.py` is the interactive console.
 - `logger.py` and `analyze.py` implement the drive workflow.
 - `cli.py` presents it all.
 

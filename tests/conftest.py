@@ -74,5 +74,35 @@ def car() -> FakeTransport:
             "010C": [ecm("04 41 0C 0A 28")],
             "0105": [ecm("03 41 05 7B")],
             "04": [ecm("01 44")],
+            "0141": [ecm("06 41 41 00 07 E5 20")],
+            # Mode 06: MID 01 (O2 bank 1 sensor 1) and MID 21 (catalyst bank 1).
+            "0600": [ecm("06 46 00 80 00 00 01")],
+            "0620": [ecm("06 46 20 80 00 00 00")],
+            "0601": [ecm("10 0A 46 01 05 10 00 50"), ecm("21 00 00 00 C8")],
+            "0621": [ecm("10 0A 46 21 80 24 01 90"), ecm("21 01 2C FF FF")],
+            # Mode 09: infotypes 02, 04, 06, 08 and 0A.
+            "0900": [ecm("06 49 00 55 40 00 00")],
+            "0904": [
+                ecm("10 13 49 04 01 30 37 39"),
+                ecm("21 37 30 30 30 30 41 41"),
+                ecm("22 00 00 00 00 00 00"),
+            ],
+            "0906": [ecm("07 49 06 01 1A 2B 3C 4D")],
+            "0908": [ecm("10 0B 49 08 04 00 10 00"), ecm("21 20 00 0C 00 10")],
+            "090A": [
+                ecm("10 17 49 0A 01 45 43 4D"),
+                ecm("21 00 2D 45 6E 67 69 6E"),
+                ecm("22 65 43 6F 6E 74 72 6F"),
+                ecm("23 6C 00 00"),
+            ],
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render CLI output wide so table cells never wrap, whatever the test terminal is."""
+    from ironmark import cli
+
+    for console in (cli.console, cli.err_console):
+        monkeypatch.setattr(console, "width", 200)
